@@ -1,0 +1,20 @@
+{
+  "name": "artemm-bit/lab3-api",
+  "description": "Amazon Coffee catalog API",
+  "type": "project",
+  "require": {
+    "php": ">=8.2",
+    "ext-pdo": "*",
+    "ext-pdo_sqlite": "*"
+  },
+  "autoload": {
+    "psr-4": {
+      "App\\": "src/"
+    }
+  },
+  "scripts": {
+    "db": "@php bin/init-db.php",
+    "serve": "@php -S localhost:8000 -t public public/index.php",
+    "test": "@php tests/smoke.php"
+  }
+}

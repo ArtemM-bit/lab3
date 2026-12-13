@@ -14,6 +14,11 @@ dist-ssr
 coverage
 .responsive-check/
 *.local
+.tools/
+.env
+vendor/
+backend/var/*
+!backend/var/.gitkeep
 
 # Editor directories and files
 .vscode/*

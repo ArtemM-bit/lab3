@@ -1,12 +1,16 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import brandLogo from './assets/amazon-coffee.svg'
 import heroCoffeeImage from './assets/hero-coffee.jpg'
 import CartItem from './components/CartItem.vue'
 import ProductCard from './components/ProductCard.vue'
-import { products } from './data/products.js'
+import { fetchProducts } from './services/productsApi.js'
 
 const CART_STORAGE_KEY = 'kava-kolo-cart'
+const products = ref([])
+const catalogLoading = ref(true)
+const catalogReady = ref(false)
+const catalogError = ref('')
 const storageError = ref('')
 const searchQuery = ref('')
 const selectedCategory = ref('Усі')
@@ -24,10 +28,14 @@ function loadCart() {
       throw new TypeError('Збережений кошик має неправильний формат.')
     }
 
-    return parsedCart.filter((item) => {
-      const isKnownProduct = products.some((product) => product.id === item?.productId)
-      return isKnownProduct && Number.isInteger(item.quantity) && item.quantity > 0
-    })
+    return parsedCart
+      .filter(
+        (item) =>
+          typeof item?.productId === 'string' &&
+          Number.isSafeInteger(item.quantity) &&
+          item.quantity > 0,
+      )
+      .map(({ productId, quantity }) => ({ productId, quantity }))
   } catch (error) {
     console.error('Не вдалося прочитати кошик із localStorage.', error)
     storageError.value = 'Не вдалося відновити кошик. Починаємо з порожнього.'
@@ -37,11 +45,31 @@ function loadCart() {
 
 const cart = ref(loadCart())
 const customer = ref({ name: '', phone: '', email: '' })
-const categories = computed(() => ['Усі', ...new Set(products.map((product) => product.category))])
+const categories = computed(() => ['Усі', ...new Set(products.value.map((product) => product.category))])
+
+async function loadProducts() {
+  catalogLoading.value = true
+  catalogError.value = ''
+
+  try {
+    const loadedProducts = await fetchProducts()
+    products.value = loadedProducts
+    const knownIds = new Set(loadedProducts.map((product) => product.id))
+    cart.value = cart.value.filter((item) => knownIds.has(item.productId))
+    catalogReady.value = true
+  } catch (error) {
+    catalogError.value = error.message
+    catalogReady.value = false
+  } finally {
+    catalogLoading.value = false
+  }
+}
+
+onMounted(loadProducts)
 
 const visibleProducts = computed(() => {
   const query = searchQuery.value.trim().toLocaleLowerCase('uk')
-  const matchingProducts = products.filter((product) => {
+  const matchingProducts = products.value.filter((product) => {
     const matchesCategory =
       selectedCategory.value === 'Усі' || product.category === selectedCategory.value
     const matchesName = product.name.toLocaleLowerCase('uk').includes(query)
@@ -60,7 +88,7 @@ const visibleProducts = computed(() => {
 const cartItems = computed(() =>
   cart.value
     .map((item) => {
-      const product = products.find((entry) => entry.id === item.productId)
+      const product = products.value.find((entry) => entry.id === item.productId)
       return product ? { ...product, quantity: item.quantity } : null
     })
     .filter(Boolean),
@@ -75,6 +103,8 @@ const formatPrice = (price) =>
   )
 
 function addToCart(productId) {
+  if (!catalogReady.value || !products.value.some((product) => product.id === productId)) return
+
   const existingItem = cart.value.find((item) => item.productId === productId)
   if (existingItem) {
     existingItem.quantity += 1
@@ -98,6 +128,11 @@ function removeFromCart(productId) {
 }
 
 function submitOrder() {
+  if (!catalogReady.value || catalogLoading.value) {
+    orderError.value = 'Дочекайся завантаження меню, щоб оформити замовлення.'
+    return
+  }
+
   if (!cart.value.length) {
     orderError.value = 'Додайте товари до кошика, щоб оформити замовлення.'
     return
@@ -172,19 +207,24 @@ watch(
         </div>
 
         <div class="shop-layout">
-          <div class="catalog">
+          <div class="catalog" :aria-busy="catalogLoading">
             <div class="catalog-tools">
               <label class="search-field">
                 <span class="search-icon" aria-hidden="true">⌕</span>
                 <input
                   v-model="searchQuery"
                   type="search"
+                  :disabled="!catalogReady || catalogLoading"
                   aria-label="Пошук за назвою"
                   placeholder="Знайти у меню..."
                 />
               </label>
               <label class="sort-field">
-                <select v-model="sortOrder" aria-label="Сортувати товари">
+                <select
+                  v-model="sortOrder"
+                  aria-label="Сортувати товари"
+                  :disabled="!catalogReady || catalogLoading"
+                >
                   <option value="featured">Спочатку популярне</option>
                   <option value="price-asc">Від дешевших</option>
                   <option value="price-desc">Від дорожчих</option>
@@ -199,6 +239,7 @@ watch(
                 class="category-chip"
                 :class="{ 'is-active': selectedCategory === category }"
                 type="button"
+                :disabled="!catalogReady || catalogLoading"
                 :aria-pressed="selectedCategory === category"
                 @click="selectedCategory = category"
               >
@@ -206,27 +247,43 @@ watch(
               </button>
             </div>
 
-            <p class="result-count">Знайшли для тебе: <strong>{{ visibleProducts.length }} позицій</strong></p>
-            <div v-if="visibleProducts.length" class="product-grid">
-              <ProductCard
-                v-for="product in visibleProducts"
-                :key="product.id"
-                :product="product"
-                @add="addToCart"
-              />
+            <div v-if="catalogLoading" class="empty-state" role="status">
+              <h3>Завантажуємо меню…</h3>
             </div>
-            <div v-else class="empty-state search-empty">
-              <span class="empty-icon" aria-hidden="true">⌕</span>
-              <h3>Нічого не знайшлося</h3>
-              <p>Спробуй іншу назву або обери іншу категорію.</p>
-              <button
-                class="text-button"
-                type="button"
-                @click="searchQuery = ''; selectedCategory = 'Усі'"
-              >
-                Скинути фільтри
+            <div v-else-if="catalogError" class="empty-state" role="alert">
+              <h3>Меню тимчасово недоступне</h3>
+              <p>{{ catalogError }}</p>
+              <button class="button button-dark" type="button" @click="loadProducts">
+                Спробувати ще раз
               </button>
             </div>
+            <template v-else>
+              <p class="result-count">Знайшли для тебе: <strong>{{ visibleProducts.length }} позицій</strong></p>
+              <div v-if="visibleProducts.length" class="product-grid">
+                <ProductCard
+                  v-for="product in visibleProducts"
+                  :key="product.id"
+                  :product="product"
+                  @add="addToCart"
+                />
+              </div>
+              <div v-else-if="!products.length" class="empty-state">
+                <h3>Меню поки порожнє</h3>
+                <p>Товари з’являться згодом.</p>
+              </div>
+              <div v-else class="empty-state search-empty">
+                <span class="empty-icon" aria-hidden="true">⌕</span>
+                <h3>Нічого не знайшлося</h3>
+                <p>Спробуй іншу назву або обери іншу категорію.</p>
+                <button
+                  class="text-button"
+                  type="button"
+                  @click="searchQuery = ''; selectedCategory = 'Усі'"
+                >
+                  Скинути фільтри
+                </button>
+              </div>
+            </template>
           </div>
 
           <aside id="cart" class="cart-panel">
@@ -244,7 +301,11 @@ watch(
             </div>
             <div v-if="orderError" class="notice notice-error" role="alert">{{ orderError }}</div>
 
-            <div v-if="cartItems.length" class="cart-items">
+            <div v-if="!catalogReady || catalogLoading" class="empty-state" role="status">
+              <h3>{{ catalogError ? 'Кошик збережено' : 'Відновлюємо кошик…' }}</h3>
+              <p>Товари кошика стануть доступними після завантаження меню.</p>
+            </div>
+            <div v-else-if="cartItems.length" class="cart-items">
               <CartItem
                 v-for="item in cartItems"
                 :key="item.id"
@@ -262,7 +323,7 @@ watch(
 
             <div class="cart-total">
               <span>Разом</span>
-              <strong>{{ formatPrice(cartTotal) }}</strong>
+              <strong>{{ catalogReady && !catalogLoading ? formatPrice(cartTotal) : '—' }}</strong>
             </div>
 
             <form class="checkout-form" @submit.prevent="submitOrder">
@@ -303,7 +364,11 @@ watch(
                   required
                 />
               </label>
-              <button class="button button-dark checkout-button" type="submit" :disabled="!cartCount">
+              <button
+                class="button button-dark checkout-button"
+                type="submit"
+                :disabled="!cartCount || !catalogReady || catalogLoading"
+              >
                 Замовити <span aria-hidden="true">↗</span>
               </button>
               <p class="checkout-hint">Навчальна форма: замовлення не надсилається на сервер.</p>
