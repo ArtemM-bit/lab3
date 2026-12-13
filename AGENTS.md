@@ -63,7 +63,7 @@ lab3/
     var/                        # локальний catalog.sqlite, поза Git
 ```
 
-Зберігати робочі імпорти, alias `@`, публічні файли й наявний вигляд. README та `.github/workflows/deploy.yml` уже враховують поділ: npm-команди виконуються у `frontend/`, артефакт збірки лежить у `frontend/dist`. Наявний `base: '/lab2/'` у `frontend/vite.config.js` змінювати лише разом з адресою розгортання. GitHub Pages використовується для статичного фронтенду; PHP потребує окремого середовища запуску.
+Зберігати робочі імпорти, alias `@`, публічні файли й наявний вигляд. README та `.github/workflows/deploy.yml` уже враховують поділ: npm-команди виконуються у `frontend/`, артефакт збірки лежить у `frontend/dist`. Репозиторій: `https://github.com/ArtemM-bit/lab3.git`; `base: '/lab3/'` у `frontend/vite.config.js` відповідає його назві й має змінюватися разом з адресою розгортання. GitHub Pages використовується для статичного фронтенду; PHP потребує окремого середовища запуску.
 
 ## Межі відповідальності
 
@@ -106,7 +106,7 @@ lab3/
 | Папка | Команда | Призначення |
 | --- | --- | --- |
 | `frontend/` | `npm ci` | Встановити наявні залежності |
-| `frontend/` | `npm run dev` | Запустити Vite на `http://localhost:5173/lab2/` |
+| `frontend/` | `npm run dev` | Запустити Vite на `http://localhost:5173/lab3/` |
 | `frontend/` | `npm run build` | Зібрати фронтенд |
 | `backend/` | `composer dump-autoload` | Підготувати PSR-4 автозавантаження |
 | `backend/` | `composer db` | Створити й заповнити SQLite-базу |
