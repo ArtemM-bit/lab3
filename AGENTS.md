@@ -101,6 +101,8 @@ lab3/
 
 Усі npm-команди виконуються у `frontend/`, Composer-команди у `backend/`. У Windows із переносним середовищем можна замінити `composer` на `./composer.ps1`.
 
+Vite має фіксований порт `5173` і `strictPort: true`, щоб не змінювати дозволений origin непомітно. Для `composer serve` таймаут вимкнено через `Composer\Config::disableProcessTimeout`; сервер має працювати до явної зупинки.
+
 | Папка | Команда | Призначення |
 | --- | --- | --- |
 | `frontend/` | `npm ci` | Встановити наявні залежності |

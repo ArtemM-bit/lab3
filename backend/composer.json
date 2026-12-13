@@ -14,7 +14,10 @@
   },
   "scripts": {
     "db": "@php bin/init-db.php",
-    "serve": "@php -S localhost:8000 -t public public/index.php",
+    "serve": [
+      "Composer\\Config::disableProcessTimeout",
+      "@php -S localhost:8000 -t public public/index.php"
+    ],
     "test": "@php tests/smoke.php"
   }
 }
