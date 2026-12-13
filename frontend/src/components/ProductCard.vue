@@ -6,6 +6,7 @@ defineProps({
     type: Object,
     required: true,
   },
+  disabled: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['add'])
@@ -38,6 +39,7 @@ function useFallbackImage(event) {
         <button
           class="add-button"
           type="button"
+          :disabled="disabled"
           :aria-label="`Додати ${product.name} до кошика`"
           @click="emit('add', product.id)"
         >

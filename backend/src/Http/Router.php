@@ -10,7 +10,18 @@ final class Router
 
     public function get(string $path, callable $handler): void
     {
+        $this->add('GET', $path, $handler);
+    }
+
+    public function post(string $path, callable $handler): void
+    {
+        $this->add('POST', $path, $handler);
+    }
+
+    private function add(string $method, string $path, callable $handler): void
+    {
         $this->routes[] = [
+            'method' => $method,
             'pattern' => '#^' . str_replace('\{id\}', '([^/]+)', preg_quote($path, '#')) . '$#D',
             'handler' => $handler,
         ];
@@ -22,19 +33,25 @@ final class Router
             return Response::noContent();
         }
 
+        $allowed = [];
         foreach ($this->routes as $route) {
             if (!preg_match($route['pattern'], $request->path, $matches)) {
                 continue;
             }
 
-            if ($request->method !== 'GET') {
-                return Response::json(['error' => 'Метод не дозволено'], 405, ['Allow' => 'GET, OPTIONS']);
+            $allowed[] = $route['method'];
+            if ($request->method !== $route['method']) {
+                continue;
             }
 
             array_shift($matches);
             return ($route['handler'])($request, ...$matches);
         }
 
-        return Response::json(['error' => 'Маршрут не знайдено'], 404);
+        return $allowed === []
+            ? Response::json(['error' => 'Маршрут не знайдено'], 404)
+            : Response::json(['error' => 'Метод не дозволено'], 405, [
+                'Allow' => implode(', ', [...array_unique($allowed), 'OPTIONS']),
+            ]);
     }
 }

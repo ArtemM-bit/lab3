@@ -37,13 +37,14 @@ function initialize(array $environment): void
     }
 }
 
-function request(string $base, string $path, string $method = 'GET', array $headers = []): array
+function request(string $base, string $path, string $method = 'GET', array $headers = [], ?string $body = null): array
 {
     $context = stream_context_create(['http' => [
         'method' => $method,
         'header' => implode("\r\n", $headers),
         'ignore_errors' => true,
         'timeout' => 2,
+        'content' => $body ?? '',
     ]]);
     $body = @file_get_contents($base . $path, false, $context);
     if ($body === false) {
@@ -157,12 +158,70 @@ try {
         check(!isset($result['headers']['access-control-allow-origin']), 'No CORS permission for absent or foreign Origin');
     }
     $preflight = request($base, '/api/products', 'OPTIONS', [$origin, 'Access-Control-Request-Method: GET']);
-    check($preflight['status'] === 204 && $preflight['body'] === '' && $preflight['headers']['access-control-allow-methods'] === 'GET, OPTIONS' && $preflight['headers']['access-control-allow-headers'] === 'Content-Type', 'OPTIONS returns 204, an empty body and CORS headers');
+    check($preflight['status'] === 204 && $preflight['body'] === '' && $preflight['headers']['access-control-allow-methods'] === 'GET, POST, OPTIONS' && $preflight['headers']['access-control-allow-headers'] === 'Content-Type', 'OPTIONS returns 204, an empty body and CORS headers');
     $image = request($base, $products[0]['image']);
     check($image['status'] === 200 && str_starts_with($image['headers']['content-type'], 'image/jpeg') && str_starts_with($image['body'], "\xFF\xD8"), 'Catalog image is served as an actual JPEG');
 
     // Fixture writes are confined to this run's disposable database.
     $pdo = new PDO($environment['DB_DSN'], options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $orderPayload = [
+        'customer' => ['name' => ' Олена ', 'phone' => '+380 (50) 123-45-67', 'email' => ' olena@example.com '],
+        'items' => [
+            ['productId' => 'flat-white', 'quantity' => 2, 'price' => 1],
+            ['productId' => 'croissant', 'quantity' => 1, 'price' => 1],
+        ],
+        'total' => 1,
+    ];
+    $postOrder = static fn (mixed $payload): array => request(
+        $base,
+        '/api/orders',
+        'POST',
+        [$origin, 'Content-Type: application/json; charset=utf-8'],
+        json_encode($payload, JSON_THROW_ON_ERROR),
+    );
+    $created = $postOrder($orderPayload);
+    $confirmation = jsonBody($created);
+    check($created['status'] === 201 && $confirmation === ['id' => 1, 'total' => 285], 'Order returns 201 with a database-calculated total, ignoring client prices');
+    $stored = $pdo->query('SELECT * FROM orders WHERE id = 1')->fetch(PDO::FETCH_ASSOC);
+    check($stored['customer_name'] === 'Олена' && $stored['phone'] === '+380501234567' && $stored['email'] === 'olena@example.com' && (int) $stored['total'] === 285 && str_ends_with($stored['created_at'], 'Z'), 'Order contacts are normalized and saved with a timestamp');
+    $lines = $pdo->query('SELECT * FROM order_items WHERE order_id = 1 ORDER BY product_id')->fetchAll(PDO::FETCH_ASSOC);
+    check(count($lines) === 2 && $lines[1]['product_name'] === 'Флет вайт' && (int) $lines[1]['unit_price'] === 95 && (int) $lines[1]['quantity'] === 2, 'All order lines preserve product names, prices and quantities');
+    check($created['headers']['access-control-allow-origin'] === 'http://localhost:5173', 'Order creation includes CORS headers');
+
+    $invalidOrders = [
+        ['customer' => [], 'items' => []],
+        [...$orderPayload, 'customer' => ['name' => 'Я', 'phone' => '123', 'email' => 'invalid']],
+        [...$orderPayload, 'items' => []],
+        [...$orderPayload, 'items' => [$orderPayload['items'][0], $orderPayload['items'][0]]],
+        [...$orderPayload, 'items' => [['productId' => 'missing-product', 'quantity' => 1]]],
+        [...$orderPayload, 'items' => array_fill(0, 101, $orderPayload['items'][0])],
+    ];
+    foreach ([0, -1, 100, 1.5, '2', true] as $quantity) {
+        $invalidOrders[] = [...$orderPayload, 'items' => [['productId' => 'flat-white', 'quantity' => $quantity]]];
+    }
+    foreach ($invalidOrders as $index => $invalid) {
+        $result = $postOrder($invalid);
+        $error = jsonBody($result);
+        check($result['status'] === 422 && $error['error'] === 'Перевір дані замовлення' && !empty($error['errors']), 'Invalid order returns field errors: case ' . $index);
+    }
+    check((int) $pdo->query('SELECT COUNT(*) FROM orders')->fetchColumn() === 1 && (int) $pdo->query('SELECT COUNT(*) FROM order_items')->fetchColumn() === 2, 'Invalid orders create no database records');
+    foreach (['{broken', '[]', 'null'] as $body) {
+        $result = request($base, '/api/orders', 'POST', ['Content-Type: application/json'], $body);
+        check($result['status'] === 400 && jsonBody($result) === ['error' => 'Некоректний JSON'], 'Malformed or non-object JSON returns 400: ' . $body);
+    }
+    $unsupported = request($base, '/api/orders', 'POST', ['Content-Type: text/plain'], '{}');
+    check($unsupported['status'] === 415 && jsonBody($unsupported) === ['error' => 'Очікується application/json'], 'Non-JSON content type returns 415');
+    $wrongMethod = request($base, '/api/orders');
+    check($wrongMethod['status'] === 405 && $wrongMethod['headers']['allow'] === 'POST, OPTIONS', 'Order route exposes only POST and OPTIONS');
+    $orderPreflight = request($base, '/api/orders', 'OPTIONS', [$origin, 'Access-Control-Request-Method: POST', 'Access-Control-Request-Headers: Content-Type']);
+    check($orderPreflight['status'] === 204 && $orderPreflight['body'] === '' && $orderPreflight['headers']['access-control-allow-methods'] === 'GET, POST, OPTIONS', 'JSON order preflight allows POST');
+
+    $pdo->exec("CREATE TRIGGER test_order_failure BEFORE INSERT ON order_items WHEN NEW.product_id = 'croissant' BEGIN SELECT RAISE(ABORT, 'fixture failure'); END;");
+    $failed = $postOrder($orderPayload);
+    check($failed['status'] === 500 && jsonBody($failed) === ['error' => 'Внутрішня помилка сервера'], 'Order storage failures return a generic 500');
+    check((int) $pdo->query('SELECT COUNT(*) FROM orders')->fetchColumn() === 1 && (int) $pdo->query('SELECT COUNT(*) FROM order_items')->fetchColumn() === 2, 'Failed transaction rolls back both the order and partially written lines');
+    $pdo->exec('DROP TRIGGER test_order_failure');
+
     $pdo->prepare('UPDATE products SET name = :name, price = :price WHERE id = :id')->execute(['name' => 'Флет вайт з бази', 'price' => 97, 'id' => 'flat-white']);
     $extra = $seed[0];
     $extra['id'] = 'test-custom';
@@ -171,6 +230,7 @@ try {
     $updated = jsonBody(request($base, '/api/products/flat-white'));
     check($updated['name'] === 'Флет вайт з бази' && $updated['price'] === 97, 'API reads changes from SQLite; repeated seed preserves edits');
     check(count(jsonBody(request($base, '/api/products'))) === 19 && request($base, '/api/products/test-custom')['status'] === 200, 'Repeated seed neither duplicates products nor removes extra records');
+    check((int) $pdo->query('SELECT unit_price FROM order_items WHERE order_id = 1 AND product_id = \'flat-white\'')->fetchColumn() === 95 && (int) $pdo->query('SELECT COUNT(*) FROM orders')->fetchColumn() === 1, 'Catalog changes and repeated seed preserve historical order prices');
 
     $broken = startServer([...$environment, 'DB_DSN' => 'sqlite:' . $directory . '/missing/catalog.sqlite']);
     $failure = request($broken, '/api/products', headers: [$origin]);

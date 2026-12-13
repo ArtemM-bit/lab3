@@ -38,7 +38,7 @@ final readonly class Response
 
         if ($origin !== '' && $origin === $corsOrigin) {
             header('Access-Control-Allow-Origin: ' . $corsOrigin);
-            header('Access-Control-Allow-Methods: GET, OPTIONS');
+            header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
             header('Access-Control-Allow-Headers: Content-Type');
         }
 

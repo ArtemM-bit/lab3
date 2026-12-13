@@ -843,11 +843,21 @@ p {
   cursor: not-allowed;
 }
 
-.checkout-hint {
-  margin: -0.25rem 0 0;
-  color: #969087;
-  font-size: 0.75rem;
-  text-align: center;
+.field-error {
+  margin: 0;
+  color: #9b4134;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.checkout-form input[aria-invalid='true'] {
+  border-color: #9b4134;
+}
+
+.add-button:disabled,
+.cart-item button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .notice {
@@ -929,7 +939,6 @@ p {
   .result-count,
   .cart-badge,
   .cart-heading h2 span,
-  .checkout-hint,
   .site-footer p,
   .site-footer > span {
     font-size: 0.875rem;

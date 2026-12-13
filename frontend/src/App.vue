@@ -5,6 +5,7 @@ import heroCoffeeImage from './assets/hero-coffee.jpg'
 import CartItem from './components/CartItem.vue'
 import ProductCard from './components/ProductCard.vue'
 import { fetchProducts } from './services/productsApi.js'
+import { createOrder } from './services/ordersApi.js'
 
 const CART_STORAGE_KEY = 'kava-kolo-cart'
 const products = ref([])
@@ -15,7 +16,9 @@ const storageError = ref('')
 const searchQuery = ref('')
 const selectedCategory = ref('Усі')
 const sortOrder = ref('featured')
-const orderSent = ref(false)
+const orderConfirmation = ref(null)
+const isSubmitting = ref(false)
+const fieldErrors = ref({})
 const orderError = ref('')
 
 function loadCart() {
@@ -103,31 +106,41 @@ const formatPrice = (price) =>
   )
 
 function addToCart(productId) {
-  if (!catalogReady.value || !products.value.some((product) => product.id === productId)) return
+  if (isSubmitting.value || !catalogReady.value || !products.value.some((product) => product.id === productId)) return
 
   const existingItem = cart.value.find((item) => item.productId === productId)
+  if (existingItem?.quantity >= 99) {
+    fieldErrors.value.items = 'Для одного товару можна замовити до 99 одиниць.'
+    return
+  }
   if (existingItem) {
     existingItem.quantity += 1
   } else {
     cart.value.push({ productId, quantity: 1 })
   }
-  orderSent.value = false
+  orderConfirmation.value = null
   orderError.value = ''
+  fieldErrors.value.items = ''
 }
 
 function changeQuantity(productId, amount) {
+  if (isSubmitting.value) return
   const item = cart.value.find((entry) => entry.productId === productId)
-  if (!item) return
+  if (!item || (amount > 0 && item.quantity >= 99)) return
 
   item.quantity += amount
   if (item.quantity <= 0) removeFromCart(productId)
+  fieldErrors.value.items = ''
 }
 
 function removeFromCart(productId) {
+  if (isSubmitting.value) return
   cart.value = cart.value.filter((item) => item.productId !== productId)
+  fieldErrors.value.items = ''
 }
 
-function submitOrder() {
+async function submitOrder() {
+  if (isSubmitting.value) return
   if (!catalogReady.value || catalogLoading.value) {
     orderError.value = 'Дочекайся завантаження меню, щоб оформити замовлення.'
     return
@@ -139,9 +152,19 @@ function submitOrder() {
   }
 
   orderError.value = ''
-  orderSent.value = true
-  cart.value = []
-  customer.value = { name: '', phone: '', email: '' }
+  fieldErrors.value = {}
+  orderConfirmation.value = null
+  isSubmitting.value = true
+  try {
+    orderConfirmation.value = await createOrder(customer.value, cart.value)
+    cart.value = []
+    customer.value = { name: '', phone: '', email: '' }
+  } catch (error) {
+    orderError.value = error.message
+    fieldErrors.value = error.errors ?? {}
+  } finally {
+    isSubmitting.value = false
+  }
 }
 
 watch(
@@ -264,6 +287,7 @@ watch(
                   v-for="product in visibleProducts"
                   :key="product.id"
                   :product="product"
+                  :disabled="isSubmitting"
                   @add="addToCart"
                 />
               </div>
@@ -296,8 +320,9 @@ watch(
             </div>
 
             <div v-if="storageError" class="notice notice-error" role="status">{{ storageError }}</div>
-            <div v-if="orderSent" class="notice notice-success" role="status">
-              Дякуємо! Навчальне замовлення оформлено.
+            <div v-if="orderConfirmation" class="notice notice-success" role="status">
+              Дякуємо! Замовлення № {{ orderConfirmation.id }} прийнято.
+              Сума: {{ formatPrice(orderConfirmation.total) }}.
             </div>
             <div v-if="orderError" class="notice notice-error" role="alert">{{ orderError }}</div>
 
@@ -310,6 +335,7 @@ watch(
                 v-for="item in cartItems"
                 :key="item.id"
                 :item="item"
+                :disabled="isSubmitting"
                 @increase="changeQuantity(item.id, 1)"
                 @decrease="changeQuantity(item.id, -1)"
                 @remove="removeFromCart(item.id)"
@@ -326,8 +352,9 @@ watch(
               <strong>{{ catalogReady && !catalogLoading ? formatPrice(cartTotal) : '—' }}</strong>
             </div>
 
-            <form class="checkout-form" @submit.prevent="submitOrder">
+            <form class="checkout-form" :aria-busy="isSubmitting" @submit.prevent="submitOrder">
               <p class="form-title">Оформити замовлення</p>
+              <p v-if="fieldErrors.items" class="field-error" role="alert">{{ fieldErrors.items }}</p>
               <label>
                 <span>Твоє ім’я</span>
                 <input
@@ -338,8 +365,14 @@ watch(
                   placeholder="Наприклад, Олена"
                   required
                   minlength="2"
+                  maxlength="100"
+                  :disabled="isSubmitting"
+                  :aria-invalid="Boolean(fieldErrors.name)"
+                  :aria-describedby="fieldErrors.name ? 'order-name-error' : undefined"
+                  @input="fieldErrors.name = ''"
                 />
               </label>
+              <p v-if="fieldErrors.name" id="order-name-error" class="field-error">{{ fieldErrors.name }}</p>
               <label>
                 <span>Номер телефону</span>
                 <input
@@ -351,8 +384,14 @@ watch(
                   pattern="\+?[\s\(\)\-]*(?:[0-9][\s\(\)\-]*){10,15}"
                   title="Введи номер телефону від 10 до 15 цифр"
                   required
+                  maxlength="64"
+                  :disabled="isSubmitting"
+                  :aria-invalid="Boolean(fieldErrors.phone)"
+                  :aria-describedby="fieldErrors.phone ? 'order-phone-error' : undefined"
+                  @input="fieldErrors.phone = ''"
                 />
               </label>
+              <p v-if="fieldErrors.phone" id="order-phone-error" class="field-error">{{ fieldErrors.phone }}</p>
               <label>
                 <span>Електронна пошта</span>
                 <input
@@ -362,16 +401,21 @@ watch(
                   autocomplete="email"
                   placeholder="name@example.com"
                   required
+                  maxlength="254"
+                  :disabled="isSubmitting"
+                  :aria-invalid="Boolean(fieldErrors.email)"
+                  :aria-describedby="fieldErrors.email ? 'order-email-error' : undefined"
+                  @input="fieldErrors.email = ''"
                 />
               </label>
+              <p v-if="fieldErrors.email" id="order-email-error" class="field-error">{{ fieldErrors.email }}</p>
               <button
                 class="button button-dark checkout-button"
                 type="submit"
-                :disabled="!cartCount || !catalogReady || catalogLoading"
+                :disabled="!cartCount || !catalogReady || catalogLoading || isSubmitting"
               >
-                Замовити <span aria-hidden="true">↗</span>
+                {{ isSubmitting ? 'Надсилаємо…' : 'Замовити' }} <span aria-hidden="true">↗</span>
               </button>
-              <p class="checkout-hint">Навчальна форма: замовлення не надсилається на сервер.</p>
             </form>
           </aside>
         </div>

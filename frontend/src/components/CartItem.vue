@@ -6,6 +6,7 @@ defineProps({
     type: Object,
     required: true,
   },
+  disabled: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['increase', 'decrease', 'remove'])
@@ -24,6 +25,7 @@ function useFallbackImage(event) {
         <h3>{{ item.name }}</h3>
         <button
           class="remove-button"
+          :disabled="disabled"
           type="button"
           :aria-label="`Видалити ${item.name} з кошика`"
           @click="emit('remove')"
@@ -36,6 +38,7 @@ function useFallbackImage(event) {
         <button
           type="button"
           :aria-label="`Зменшити кількість ${item.name}`"
+          :disabled="disabled"
           @click="emit('decrease')"
         >
           −
@@ -44,6 +47,7 @@ function useFallbackImage(event) {
         <button
           type="button"
           :aria-label="`Збільшити кількість ${item.name}`"
+          :disabled="disabled || item.quantity >= 99"
           @click="emit('increase')"
         >
           +
